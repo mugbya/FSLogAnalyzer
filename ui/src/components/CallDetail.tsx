@@ -1,3 +1,17 @@
+import { Fragment, useState } from 'react'
+import dayjs from 'dayjs'
+import {
+  ChevronDown,
+  ChevronRight,
+  Link2,
+  PhoneIncoming,
+  PhoneMissed,
+  PhoneOff,
+  Route,
+  ScrollText,
+  UserRound,
+} from 'lucide-react'
+
 import { fmt } from '@/lib/format'
 import {
   MODE_LABELS,
@@ -6,6 +20,7 @@ import {
   type AttemptOutcome,
   type Call,
   type CallMode,
+  type FlowNode,
 } from '@/lib/types'
 
 import { Badge } from '@/components/ui/badge'
@@ -88,6 +103,11 @@ export function CallDetail({ call }: { call: Call }) {
 
       <Separator />
 
+      {/* ---- 呼叫流程图 ---- */}
+      <FlowDiagram flow={call.flow} />
+
+      <Separator />
+
       <div>
         <div className="mb-2 text-sm font-semibold">振铃 / 接听时序</div>
         <div className="rounded-lg border">
@@ -119,6 +139,100 @@ export function CallDetail({ call }: { call: Call }) {
             </TableBody>
           </Table>
         </div>
+      </div>
+    </div>
+  )
+}
+
+// ---- 呼叫流程图 ----
+
+const KIND_ICONS: Record<FlowNode['kind'], typeof PhoneIncoming> = {
+  caller: PhoneIncoming,
+  dispatch: Route,
+  ring: UserRound,
+  bridge: Link2,
+  fail: PhoneMissed,
+  hangup: PhoneOff,
+  other: ScrollText,
+}
+
+const STATUS_COLORS: Record<string, { dot: string; text: string }> = {
+  ok: { dot: 'bg-emerald-500', text: 'text-emerald-600' },
+  fail: { dot: 'bg-red-500', text: 'text-red-600' },
+  end: { dot: 'bg-slate-400', text: 'text-slate-600' },
+  info: { dot: 'bg-blue-500', text: 'text-blue-600' },
+}
+
+function FlowDiagram({ flow }: { flow: FlowNode[] }) {
+  const [openNode, setOpenNode] = useState<number | null>(null)
+
+  if (flow.length === 0) {
+    return null
+  }
+
+  return (
+    <div>
+      <div className="mb-2 text-sm font-semibold">呼叫流程</div>
+      <div className="rounded-lg border bg-card p-4">
+        <ol className="relative ml-2 space-y-1 border-l-2 border-dashed border-border pl-6">
+          {flow.map((node, i) => {
+            const Icon = KIND_ICONS[node.kind] ?? ScrollText
+            const color = STATUS_COLORS[node.status] ?? STATUS_COLORS.info
+            const expanded = openNode === i
+            return (
+              <Fragment key={i}>
+                <li className="relative">
+                  {/* 节点圆点 */}
+                  <span
+                    className={`absolute -left-[31px] top-4 flex size-5 items-center justify-center rounded-full ring-4 ring-card ${color.dot}`}
+                  >
+                    <Icon className="size-3 text-white" />
+                  </span>
+                  <button
+                    onClick={() => setOpenNode(expanded ? null : i)}
+                    className={`w-full rounded-md px-3 py-2.5 text-left transition-colors ${
+                      node.logs.length
+                        ? 'cursor-pointer hover:bg-accent/60'
+                        : 'cursor-default'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className={`text-sm font-medium ${node.status === 'fail' ? 'text-red-600' : ''}`}>
+                        {node.title}
+                      </span>
+                      {node.ts && (
+                        <span className="text-xs tabular-nums text-muted-foreground">
+                          {dayjs(node.ts).format('HH:mm:ss')}
+                        </span>
+                      )}
+                      {node.status === 'fail' && (
+                        <Badge variant="destructive" className="h-4 px-1 text-[10px]">
+                          失败
+                        </Badge>
+                      )}
+                      {node.logs.length > 0 && (
+                        <span className="ml-auto flex items-center text-xs text-muted-foreground">
+                          {node.logs.length} 行日志
+                          {expanded ? (
+                            <ChevronDown className="size-3.5" />
+                          ) : (
+                            <ChevronRight className="size-3.5" />
+                          )}
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-0.5 text-xs text-muted-foreground">{node.desc}</div>
+                  </button>
+                  {expanded && node.logs.length > 0 && (
+                    <pre className="mb-1 max-h-72 overflow-auto rounded-md border bg-zinc-950 p-3 font-mono text-[11px] leading-relaxed text-zinc-200">
+                      {node.logs.join('\n')}
+                    </pre>
+                  )}
+                </li>
+              </Fragment>
+            )
+          })}
+        </ol>
       </div>
     </div>
   )

@@ -17,7 +17,7 @@ fn main() {
 
 fn headless_analyze(path: &str) -> Result<(), String> {
     let out = parse_file(path, None)?;
-    let result = analyze(out.events, out.time_start, out.time_end, out.total_lines);
+    let result = analyze(out.events, out.time_start, out.time_end, out.total_lines, out.call_logs);
 
     println!("==== FS 日志分析结果 ====");
     println!("文件: {}", path);
@@ -84,6 +84,23 @@ fn headless_analyze(path: &str) -> Result<(), String> {
         );
         for at in &c.attempts {
             println!("    {} {} {}", at.ts.format("%H:%M:%S"), at.agent, at.outcome.label());
+        }
+        println!("    流程:");
+        for n in &c.flow {
+            println!(
+                "      [{}] {} ({})",
+                match n.status.as_str() {
+                    "ok" => "✓".to_string(),
+                    "fail" => "✗".to_string(),
+                    "end" => "■".to_string(),
+                    _ => "·".to_string(),
+                },
+                n.title,
+                n.desc
+            );
+            for l in &n.logs {
+                println!("        | {}", l);
+            }
         }
     }
     Ok(())

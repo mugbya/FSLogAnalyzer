@@ -78,7 +78,7 @@ pub async fn analyze_log(
         .map_err(|_| "解析线程异常退出".to_string())?;
     let out = out?;
 
-    let result = analyze(out.events, out.time_start, out.time_end, out.total_lines);
+    let result = analyze(out.events, out.time_start, out.time_end, out.total_lines, out.call_logs);
     *state.result.lock().unwrap() = Some(result.clone());
     Ok(result)
 }

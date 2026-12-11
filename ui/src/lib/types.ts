@@ -13,6 +13,17 @@ export type CallMode = 'Queue' | 'Direct' | 'Unknown'
 
 export type AttemptOutcome = 'Answered' | { Canceled: string }
 
+/** 通话流程节点（对应 Rust FlowNode） */
+export interface FlowNode {
+  kind: 'caller' | 'dispatch' | 'ring' | 'bridge' | 'fail' | 'hangup' | 'other'
+  title: string
+  desc: string
+  /** ok | fail | end | info */
+  status: string
+  ts: string | null
+  logs: string[]
+}
+
 export interface AgentAttempt {
   agent: string
   outcome: AttemptOutcome
@@ -34,6 +45,7 @@ export interface Call {
   abandoned: boolean
   breakout: boolean
   hangup_cause: string | null
+  flow: FlowNode[]
 }
 
 export interface QueueSegment {

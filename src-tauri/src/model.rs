@@ -69,6 +69,21 @@ pub fn cause_label(cause: &str) -> &'static str {
     }
 }
 
+/// 通话流程节点（谁呼叫、到达 FS、转发坐席、协商、挂机等步骤）
+#[derive(Debug, Clone, Serialize)]
+pub struct FlowNode {
+    /// 节点类型: caller（主叫呼入）| dispatch（FS 路由）| ring（坐席振铃）|
+    /// bridge（桥接通话）| fail（放弃/退出）| hangup（挂机）| other（其他日志）
+    pub kind: String,
+    pub title: String,
+    pub desc: String,
+    /// ok | fail | end | info
+    pub status: String,
+    pub ts: Option<NaiveDateTime>,
+    /// 该节点对应的原始日志行
+    pub logs: Vec<String>,
+}
+
 /// 一通电话（按主叫侧 channel UUID 关联）
 #[derive(Debug, Clone, Serialize)]
 pub struct Call {
@@ -86,6 +101,7 @@ pub struct Call {
     pub abandoned: bool,
     pub breakout: bool,
     pub hangup_cause: Option<String>,
+    pub flow: Vec<FlowNode>,
 }
 
 impl Call {

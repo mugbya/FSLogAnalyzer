@@ -133,6 +133,21 @@ fn split_uuid_prefix(line: &str) -> (Option<&str>, &str) {
     }
 }
 
+/// 提取行首的 channel uuid（供按通话收集原始日志使用）
+pub fn line_uuid(line: &str) -> Option<&str> {
+    split_uuid_prefix(line).0
+}
+
+/// 通话起始类事件的 uuid（出现即视为一通电话的开始）
+pub fn call_start_uuid(ev: &Event) -> Option<&str> {
+    match ev {
+        Event::DialplanProcessing { uuid, .. }
+        | Event::DialplanCallcenter { uuid, .. }
+        | Event::DialplanBridgeUser { uuid, .. } => Some(uuid),
+        _ => None,
+    }
+}
+
 /// 若行以时间戳开头，更新 cur_ts，返回 true
 fn update_ts(rest: &str, cur_ts: &mut Option<NaiveDateTime>) -> bool {
     if rest.len() >= 26 && rest.as_bytes()[4] == b'-' && rest.as_bytes()[10] == b' ' {
