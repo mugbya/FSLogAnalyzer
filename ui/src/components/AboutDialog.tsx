@@ -39,8 +39,8 @@ export function AboutDialog({
         <div className="px-6 pb-6">
           <Separator />
           <div className="mt-4 space-y-1.5 text-xs text-muted-foreground">
-            <InfoRow label="项目" value="sipTrace" />
-            <InfoRow label="标识符" value="com.siptrace.app" />
+            <InfoRow label="项目" value="FSLogAnalyzer" />
+            <InfoRow label="标识符" value="com.fsloganalyzer.app" />
             <InfoRow label="技术栈" value="Tauri 2 · React · TypeScript" />
           </div>
         </div>

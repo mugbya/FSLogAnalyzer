@@ -1,6 +1,6 @@
-//! headless 验证模式：siptrace-cli --analyze <日志路径>
+//! headless 验证模式：fsloganalyzer-cli --analyze <日志路径>
 
-use siptrace_lib::{analysis::analyze, parser::parse_file};
+use fsloganalyzer_lib::{analysis::analyze, parser::parse_file};
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();

@@ -83,7 +83,7 @@ export default function App() {
           </div>
           <div>
             <div className="text-sm font-semibold leading-tight">FS 日志分析工具</div>
-            <div className="text-xs text-muted-foreground">sipTrace</div>
+            <div className="text-xs text-muted-foreground">FSLogAnalyzer</div>
           </div>
         </div>
 

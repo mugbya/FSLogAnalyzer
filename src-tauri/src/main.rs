@@ -2,5 +2,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    siptrace_lib::commands::run();
+    fsloganalyzer_lib::commands::run();
 }

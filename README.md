@@ -1,4 +1,4 @@
-# sipTrace — FS 日志分析工具
+# FSLogAnalyzer — FS 日志分析工具
 
 基于 FreeSWITCH 日志的坐席/队列呼叫分析桌面工具（Tauri 2 + React）。
 
