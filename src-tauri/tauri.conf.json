@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "FS 日志分析工具",
+  "productName": "FSLogAnalyzer",
   "version": "1.0.0",
   "identifier": "com.siptrace.app",
   "build": {
