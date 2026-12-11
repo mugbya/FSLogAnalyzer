@@ -37,6 +37,8 @@ pub fn analyze(
     let mut membership_events: Vec<(NaiveDateTime, String, String, bool)> = Vec::new();
     // 坐席状态变化: agent -> Vec<(ts, status)>
     let mut status_events: HashMap<String, Vec<(NaiveDateTime, String)>> = HashMap::new();
+    // 设备注册记录: user -> Vec<RegistrationEntry>
+    let mut reg_events: HashMap<String, Vec<RegistrationEntry>> = HashMap::new();
 
     fn get_acc<'a>(
         uuid: &str,
@@ -148,6 +150,23 @@ pub fn analyze(
             }
             Event::TierState { queue, agent, ts } => {
                 membership_events.push((ts, queue, agent, true));
+            }
+            Event::Register { user, ts, attempts, logs } => {
+                if user.is_empty() {
+                    continue;
+                }
+                let (response, expires, contact) = match attempts.last() {
+                    Some(a) => (a.response.clone(), a.expires, a.contact.clone()),
+                    None => (None, None, None),
+                };
+                reg_events.entry(user).or_default().push(RegistrationEntry {
+                    ts,
+                    attempts,
+                    response,
+                    expires,
+                    contact,
+                    logs,
+                });
             }
         }
     }
@@ -387,6 +406,49 @@ pub fn analyze(
     }
     agents.sort_by(|a, b| a.name.cmp(&b.name));
 
+    // ---- 设备注册统计 ----
+    let mut registrations: Vec<RegistrationInfo> = reg_events
+        .into_iter()
+        .map(|(user, mut entries)| {
+            entries.sort_by(|a, b| a.ts.cmp(&b.ts));
+            let failed = entries.iter().filter(|e| !e.success()).count();
+            let retried = entries.iter().filter(|e| e.attempts.len() > 1).count();
+            let contacts: Vec<String> = {
+                let mut cs: Vec<String> = entries
+                    .iter()
+                    .filter_map(|e| e.contact.clone())
+                    .collect();
+                cs.sort();
+                cs.dedup();
+                cs
+            };
+            // 相邻注册事务的最小间隔（检测"注册不上一直刷新"）
+            let min_gap_secs = entries
+                .windows(2)
+                .map(|w| (w[1].ts - w[0].ts).num_seconds())
+                .min();
+            RegistrationInfo {
+                user,
+                total: entries.len(),
+                failed,
+                retried,
+                first: entries.first().map(|e| e.ts),
+                last: entries.last().map(|e| e.ts),
+                expires: entries.last().and_then(|e| e.expires),
+                contacts,
+                timeline: entries,
+                min_gap_secs,
+            }
+        })
+        .collect();
+    // 失败多的、重试多的、注册频繁的排前面
+    registrations.sort_by(|a, b| {
+        b.failed
+            .cmp(&a.failed)
+            .then(b.retried.cmp(&a.retried))
+            .then(a.min_gap_secs.unwrap_or(i64::MAX).cmp(&b.min_gap_secs.unwrap_or(i64::MAX)))
+    });
+
     AnalysisResult {
         time_start,
         time_end,
@@ -394,6 +456,7 @@ pub fn analyze(
         calls: call_list,
         queues,
         agents,
+        registrations,
     }
 }
 
@@ -641,6 +704,64 @@ mod tests {
         assert_eq!(c.mode, CallMode::Direct);
         assert!(c.queue.is_none());
         assert_eq!(c.callee.as_deref(), Some("LTE2B"));
+    }
+
+    #[test]
+    fn test_registration_aggregation() {
+        let mk_attempt = |t: &str, resp: Option<&str>| crate::model::RegAttempt {
+            ts: ts(t),
+            expires: Some(900),
+            contact: Some("172.22.48.221:52009".into()),
+            response: resp.map(|s| s.to_string()),
+        };
+        let events = vec![
+            // 一次成功事务（直接 200）
+            Event::Register {
+                user: "DEV1".into(),
+                ts: ts("2026-12-11 03:09:08.278103"),
+                attempts: vec![mk_attempt("2026-12-11 03:09:08.278103", Some("200 OK"))],
+                logs: vec!["reg1".into()],
+            },
+            // 一次 407 → 200 的重试事务
+            Event::Register {
+                user: "DEV1".into(),
+                ts: ts("2026-12-11 03:09:38.000000"),
+                attempts: vec![
+                    mk_attempt("2026-12-11 03:09:38.000000", Some("407 Proxy Authentication Required")),
+                    mk_attempt("2026-12-11 03:09:39.000000", Some("200 OK")),
+                ],
+                logs: vec!["reg2".into()],
+            },
+            // 一次失败事务（无响应）
+            Event::Register {
+                user: "DEV1".into(),
+                ts: ts("2026-12-11 03:10:08.000000"),
+                attempts: vec![mk_attempt("2026-12-11 03:10:08.000000", None)],
+                logs: vec![],
+            },
+            // 另一台设备
+            Event::Register {
+                user: "DEV2".into(),
+                ts: ts("2026-12-11 03:10:00.000000"),
+                attempts: vec![mk_attempt("2026-12-11 03:10:00.000000", Some("200 OK"))],
+                logs: vec![],
+            },
+        ];
+        let r = analyze(events, None, None, 0, HashMap::new());
+        assert_eq!(r.registrations.len(), 2);
+        let d1 = r.registrations.iter().find(|x| x.user == "DEV1").unwrap();
+        assert_eq!(d1.total, 3);
+        assert_eq!(d1.failed, 1);
+        assert_eq!(d1.retried, 1);
+        assert_eq!(d1.min_gap_secs, Some(29));
+        assert_eq!(d1.contacts.len(), 1);
+        assert_eq!(d1.expires, Some(900));
+        let d2 = r.registrations.iter().find(|x| x.user == "DEV2").unwrap();
+        assert_eq!(d2.failed, 0);
+        assert_eq!(d2.retried, 0);
+        assert_eq!(d2.timeline.len(), 1);
+        // 失败多的排前面
+        assert_eq!(r.registrations[0].user, "DEV1");
     }
 
     #[test]

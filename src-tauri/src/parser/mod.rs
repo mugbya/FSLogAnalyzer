@@ -1,4 +1,5 @@
 pub mod events;
+pub mod register;
 
 pub use events::Event;
 
@@ -38,6 +39,8 @@ pub fn parse_file(
     // 已识别的通话 uuid 及其原始日志行
     let mut call_uuids: HashSet<String> = HashSet::new();
     let mut call_logs: HashMap<String, Vec<String>> = HashMap::new();
+    // 设备注册块状态机
+    let mut reg_parser = register::RegisterParser::default();
 
     for line in reader.lines() {
         let line = line.map_err(|e| format!("读取行失败: {}", e))?;
@@ -48,6 +51,10 @@ pub fn parse_file(
             if let Some(u) = call_start_uuid(&ev) {
                 call_uuids.insert(u.to_string());
             }
+            events.push(ev);
+        }
+        // 设备注册状态机（在 parse_line 之后喂入，保证 cur_ts 已刷新）
+        if let Some(ev) = reg_parser.feed(&line, cur_ts) {
             events.push(ev);
         }
         // 收集属于已识别通话的原始日志行
@@ -77,6 +84,10 @@ pub fn parse_file(
         if let Some(tx) = &progress_tx {
             let _ = tx.send(total_lines);
         }
+    }
+    // 文件结束：落盘最后一个未完成的注册块
+    if let Some(ev) = reg_parser.finish() {
+        events.push(ev);
     }
 
     Ok(ParseOutput { events, time_start, time_end, total_lines, call_logs })

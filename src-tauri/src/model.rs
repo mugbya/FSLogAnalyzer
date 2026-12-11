@@ -160,6 +160,80 @@ pub struct QueueInfo {
     pub membership_timeline: Vec<QueueSegment>,
 }
 
+/// 注册事务中的一次 REGISTER 尝试（一来一回）
+#[derive(Debug, Clone, Serialize)]
+pub struct RegAttempt {
+    pub ts: NaiveDateTime,
+    pub expires: Option<u32>,
+    pub contact: Option<String>,
+    /// SIP/2.0 响应状态行（如 "200 OK"/"407 Proxy Authentication Required"）；None = 未等到响应
+    pub response: Option<String>,
+}
+
+impl RegAttempt {
+    /// 是否成功（2xx）
+    pub fn success(&self) -> bool {
+        resp_success(&self.response)
+    }
+}
+
+/// 一次设备注册事务（407/408 挑战后的重试归入同一事务）
+#[derive(Debug, Clone, Serialize)]
+pub struct RegistrationEntry {
+    /// 首次尝试时间（事务开始）
+    pub ts: NaiveDateTime,
+    /// 每次 REGISTER 尝试（REGISTER → 响应）
+    pub attempts: Vec<RegAttempt>,
+    /// 最终响应（None = 未等到响应）
+    pub response: Option<String>,
+    /// 最终 expires
+    pub expires: Option<u32>,
+    /// 最终 Contact 地址
+    pub contact: Option<String>,
+    /// 整个事务的原始日志行
+    pub logs: Vec<String>,
+}
+
+impl RegistrationEntry {
+    /// 事务最终是否成功（最后一次尝试 2xx）
+    pub fn success(&self) -> bool {
+        self.attempts.last().map(|a| a.success()).unwrap_or(false)
+    }
+}
+
+fn resp_success(response: &Option<String>) -> bool {
+    match response {
+        Some(r) => r
+            .split(|c: char| !c.is_ascii_digit())
+            .next()
+            .and_then(|d| d.parse::<u16>().ok())
+            .map(|c| (200..300).contains(&c))
+            .unwrap_or(false),
+        None => false,
+    }
+}
+
+/// 单个设备的注册统计与时间线
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct RegistrationInfo {
+    pub user: String,
+    /// 注册事务总数
+    pub total: usize,
+    /// 失败事务数（最终响应非 2xx 或未等到响应）
+    pub failed: usize,
+    /// 发生过重试（>1 次尝试）的事务数
+    pub retried: usize,
+    pub first: Option<NaiveDateTime>,
+    pub last: Option<NaiveDateTime>,
+    /// 最近一次事务的 expires
+    pub expires: Option<u32>,
+    /// 出现过的 Contact 地址（去重）
+    pub contacts: Vec<String>,
+    pub timeline: Vec<RegistrationEntry>,
+    /// 相邻两次事务的最小间隔秒数（过小表示频繁刷新/注册失败重试）
+    pub min_gap_secs: Option<i64>,
+}
+
 /// 整体分析结果
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct AnalysisResult {
@@ -169,4 +243,5 @@ pub struct AnalysisResult {
     pub calls: Vec<Call>,
     pub queues: Vec<QueueInfo>,
     pub agents: Vec<AgentInfo>,
+    pub registrations: Vec<RegistrationInfo>,
 }

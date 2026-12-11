@@ -76,6 +76,43 @@ export interface QueueInfo {
   membership_timeline: QueueSegment[]
 }
 
+/** 注册事务中的一次 REGISTER 尝试（一来一回） */
+export interface RegAttempt {
+  ts: string
+  expires: number | null
+  contact: string | null
+  /** SIP/2.0 响应状态行（如 "200 OK"/"407 Proxy Authentication Required"）；null = 未等到响应 */
+  response: string | null
+}
+
+/** 一次设备注册事务（407/408 挑战后的重试归入同一事务） */
+export interface RegistrationEntry {
+  /** 首次尝试时间 */
+  ts: string
+  attempts: RegAttempt[]
+  /** 最终响应（null = 未等到响应） */
+  response: string | null
+  expires: number | null
+  contact: string | null
+  logs: string[]
+}
+
+/** 单个设备的注册统计与时间线 */
+export interface RegistrationInfo {
+  user: string
+  total: number
+  failed: number
+  /** 发生过重试（>1 次尝试）的事务数 */
+  retried: number
+  first: string | null
+  last: string | null
+  expires: number | null
+  contacts: string[]
+  timeline: RegistrationEntry[]
+  /** 相邻两次注册的最小间隔秒数（过小表示频繁刷新） */
+  min_gap_secs: number | null
+}
+
 export interface AnalysisResult {
   time_start: string | null
   time_end: string | null
@@ -83,6 +120,7 @@ export interface AnalysisResult {
   calls: Call[]
   queues: QueueInfo[]
   agents: AgentInfo[]
+  registrations: RegistrationInfo[]
 }
 
 export interface QueryArgs {

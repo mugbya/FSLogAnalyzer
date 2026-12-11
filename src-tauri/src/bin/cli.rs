@@ -71,6 +71,22 @@ fn headless_analyze(path: &str) -> Result<(), String> {
         );
     }
 
+    println!("\n---- 设备注册统计 ----");
+    for r in &result.registrations {
+        println!(
+            "设备 {}: 注册 {} 次 (重试 {} 次), 失败 {}, 首次 {}, 最近 {}, expires {:?}, 最小间隔 {}s{}",
+            r.user,
+            r.total,
+            r.retried,
+            r.failed,
+            r.first.map(|t| t.format("%H:%M:%S").to_string()).unwrap_or_default(),
+            r.last.map(|t| t.format("%H:%M:%S").to_string()).unwrap_or_default(),
+            r.expires,
+            r.min_gap_secs.map(|s| s.to_string()).unwrap_or_else(|| "-".into()),
+            if r.min_gap_secs.map(|s| s < 60).unwrap_or(false) { " [频繁刷新]" } else { "" }
+        );
+    }
+
     println!("\n---- 抽样通话 ----");
     for c in result.calls.iter().filter(|c| c.attempts.len() > 1).take(3) {
         println!(

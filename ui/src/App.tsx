@@ -6,6 +6,7 @@ import {
   Loader2,
   RadioTower,
   Users,
+  Wifi,
 } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -19,14 +20,16 @@ import CallsPage from './pages/CallsPage'
 import OverviewPage from './pages/OverviewPage'
 import QueuesPage from './pages/QueuesPage'
 import AgentsPage from './pages/AgentsPage'
+import RegistrationsPage from './pages/RegistrationsPage'
 
-type PageKey = 'overview' | 'calls' | 'queues' | 'agents'
+type PageKey = 'overview' | 'calls' | 'queues' | 'agents' | 'registrations'
 
 const NAV: { key: PageKey; label: string; icon: typeof BarChart3 }[] = [
   { key: 'overview', label: '总览', icon: BarChart3 },
   { key: 'calls', label: '通话记录', icon: ListVideo },
   { key: 'queues', label: '队列动态', icon: RadioTower },
   { key: 'agents', label: '坐席动态', icon: Users },
+  { key: 'registrations', label: '设备注册', icon: Wifi },
 ]
 
 type LoadState =
@@ -132,6 +135,7 @@ export default function App() {
             {page === 'calls' && <CallsPage result={ready.result} />}
             {page === 'queues' && <QueuesPage result={ready.result} />}
             {page === 'agents' && <AgentsPage result={ready.result} />}
+            {page === 'registrations' && <RegistrationsPage result={ready.result.registrations} />}
           </div>
         )}
       </main>

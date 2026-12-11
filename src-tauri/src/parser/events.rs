@@ -35,6 +35,16 @@ pub enum Event {
     TierAdd { queue: String, agent: String, ts: NaiveDateTime },
     /// mod_callcenter: Updated tier: Agent X in Queue Q set state = S
     TierState { queue: String, agent: String, ts: NaiveDateTime },
+    /// sofia: 一次设备注册事务（REGISTER → 响应；407/408 挑战后的重试归入同一事务）
+    Register {
+        user: String,
+        /// 首次尝试时间（事务开始）
+        ts: NaiveDateTime,
+        /// 每次 REGISTER 尝试及其响应
+        attempts: Vec<crate::model::RegAttempt>,
+        /// 整个事务的原始日志行
+        logs: Vec<String>,
+    },
 }
 
 /// 解析日志时间戳 "2026-12-11 03:09:03.178088"
