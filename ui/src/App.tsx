@@ -127,7 +127,7 @@ export default function App() {
           </div>
         )}
         {ready && (
-          <div className="mx-auto max-w-6xl p-6">
+          <div className="mx-auto max-w-7xl p-6">
             {page === 'overview' && <OverviewPage result={ready.result} />}
             {page === 'calls' && <CallsPage result={ready.result} />}
             {page === 'queues' && <QueuesPage result={ready.result} />}

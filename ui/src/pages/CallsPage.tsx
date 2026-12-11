@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Download, Loader2 } from 'lucide-react'
+import { ArrowLeft, Download, Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { fmt } from '@/lib/format'
@@ -17,12 +17,6 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import {
-  Sheet,
-  SheetContent,
-  SheetHeader,
-  SheetTitle,
-} from '@/components/ui/sheet'
-import {
   Table,
   TableBody,
   TableCell,
@@ -35,6 +29,7 @@ import {
   modeBadge,
   outcomeBadge,
 } from '@/components/CallDetail'
+
 export default function CallsPage({ result }: { result: AnalysisResult }) {
   // ---- 筛选条件 ----
   const [caller, setCaller] = useState('')
@@ -88,6 +83,23 @@ export default function CallsPage({ result }: { result: AnalysisResult }) {
       toast.error(`导出失败：${e}`)
     }
   }, [args])
+
+  // ---- 详情页（全宽）----
+  if (selected) {
+    return (
+      <div className="space-y-4">
+        <div className="flex items-center gap-3">
+          <Button variant="ghost" size="sm" className="gap-1.5" onClick={() => setSelected(null)}>
+            <ArrowLeft className="size-4" />
+            返回通话记录
+          </Button>
+          <div className="text-lg font-semibold">通话详情</div>
+          {outcomeBadge(selected)}
+        </div>
+        <CallDetail call={selected} />
+      </div>
+    )
+  }
 
   return (
     <div className="space-y-4">
@@ -221,20 +233,6 @@ export default function CallsPage({ result }: { result: AnalysisResult }) {
           </TableBody>
         </Table>
       </div>
-
-      {/* ---- 详情抽屉 ---- */}
-      <Sheet open={!!selected} onOpenChange={(v) => !v && setSelected(null)}>
-        <SheetContent className="w-full overflow-y-auto sm:max-w-lg">
-          {selected && (
-            <>
-              <SheetHeader>
-                <SheetTitle>通话详情</SheetTitle>
-              </SheetHeader>
-              <CallDetail call={selected} />
-            </>
-          )}
-        </SheetContent>
-      </Sheet>
     </div>
   )
 }

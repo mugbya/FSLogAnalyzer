@@ -24,7 +24,6 @@ import {
 } from '@/lib/types'
 
 import { Badge } from '@/components/ui/badge'
-import { Separator } from '@/components/ui/separator'
 import {
   Table,
   TableBody,
@@ -77,7 +76,8 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 export function CallDetail({ call }: { call: Call }) {
   return (
     <div className="space-y-5 pb-8">
-      <div className="space-y-2.5">
+      {/* 基本信息（宽屏两列） */}
+      <div className="grid grid-cols-1 gap-x-12 gap-y-2.5 rounded-lg border bg-card p-4 lg:grid-cols-2">
         <Row label="Channel UUID">
           <span className="font-mono text-xs">{call.uuid}</span>
         </Row>
@@ -85,6 +85,7 @@ export function CallDetail({ call }: { call: Call }) {
         <Row label="结束时间">{fmt(call.ts_end, 'YYYY-MM-DD HH:mm:ss')}</Row>
         <Row label="主叫设备编号">{call.caller ?? '-'}</Row>
         <Row label="被叫">{call.callee ?? '-'}</Row>
+        <Row label="呼叫模式">{modeBadge(call.mode)}</Row>
         {call.device && (
           <>
             <Row label="设备名称">
@@ -95,50 +96,52 @@ export function CallDetail({ call }: { call: Call }) {
             </Row>
           </>
         )}
-        <Row label="呼叫模式">{modeBadge(call.mode)}</Row>
         <Row label="队列">{call.queue ?? '-'}</Row>
         <Row label="结果">{outcomeBadge(call)}</Row>
         {call.hangup_cause && <Row label="挂机原因">{call.hangup_cause}</Row>}
       </div>
 
-      <Separator />
+      {/* ---- 呼叫流程图 + 振铃时序（宽屏左右分栏） ---- */}
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-[3fr_2fr]">
+        <FlowDiagram flow={call.flow} />
+        <AttemptTable call={call} />
+      </div>
+    </div>
+  )
+}
 
-      {/* ---- 呼叫流程图 ---- */}
-      <FlowDiagram flow={call.flow} />
-
-      <Separator />
-
-      <div>
-        <div className="mb-2 text-sm font-semibold">振铃 / 接听时序</div>
-        <div className="rounded-lg border">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>时间</TableHead>
-                <TableHead>坐席</TableHead>
-                <TableHead>结果</TableHead>
+function AttemptTable({ call }: { call: Call }) {
+  return (
+    <div>
+      <div className="mb-2 text-sm font-semibold">振铃 / 接听时序</div>
+      <div className="rounded-lg border">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>时间</TableHead>
+              <TableHead>坐席</TableHead>
+              <TableHead>结果</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {call.attempts.map((a, i) => (
+              <TableRow key={i}>
+                <TableCell className="whitespace-nowrap tabular-nums">
+                  {fmt(a.ts, 'HH:mm:ss')}
+                </TableCell>
+                <TableCell className="font-mono text-xs">{a.agent}</TableCell>
+                <TableCell>{attemptBadge(a.outcome)}</TableCell>
               </TableRow>
-            </TableHeader>
-            <TableBody>
-              {call.attempts.map((a, i) => (
-                <TableRow key={i}>
-                  <TableCell className="whitespace-nowrap tabular-nums">
-                    {fmt(a.ts, 'HH:mm:ss')}
-                  </TableCell>
-                  <TableCell className="font-mono text-xs">{a.agent}</TableCell>
-                  <TableCell>{attemptBadge(a.outcome)}</TableCell>
-                </TableRow>
-              ))}
-              {call.attempts.length === 0 && (
-                <TableRow>
-                  <TableCell colSpan={3} className="text-muted-foreground">
-                    无坐席振铃
-                  </TableCell>
-                </TableRow>
-              )}
-            </TableBody>
-          </Table>
-        </div>
+            ))}
+            {call.attempts.length === 0 && (
+              <TableRow>
+                <TableCell colSpan={3} className="text-muted-foreground">
+                  无坐席振铃
+                </TableCell>
+              </TableRow>
+            )}
+          </TableBody>
+        </Table>
       </div>
     </div>
   )
