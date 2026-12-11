@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import {
   BarChart3,
   FolderOpen,
+  Info,
   ListVideo,
   Loader2,
   RadioTower,
@@ -10,7 +11,9 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 
+import { AboutDialog } from '@/components/AboutDialog'
 import { analyzeLog, onParseProgress, pickLogFile } from '@/lib/api'
+import { VERSION } from '@/lib/version'
 import type { AnalysisResult } from '@/lib/types'
 
 import { Button } from '@/components/ui/button'
@@ -41,6 +44,7 @@ type LoadState =
 export default function App() {
   const [state, setState] = useState<LoadState>({ kind: 'idle' })
   const [page, setPage] = useState<PageKey>('overview')
+  const [aboutOpen, setAboutOpen] = useState(false)
 
   // 订阅解析进度（已处理行数）
   useEffect(() => {
@@ -116,6 +120,18 @@ export default function App() {
             <div className="mt-0.5 truncate opacity-60">{ready.path}</div>
           </div>
         )}
+
+        {/* ---- 关于入口 ---- */}
+        <div className="border-t px-3 py-3">
+          <button
+            onClick={() => setAboutOpen(true)}
+            className="flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground"
+          >
+            <Info className="size-4" />
+            关于
+            <span className="ml-auto font-mono text-xs opacity-60">v{VERSION}</span>
+          </button>
+        </div>
       </aside>
 
       {/* ---- 主内容区 ---- */}
@@ -141,6 +157,7 @@ export default function App() {
       </main>
 
       <Toaster position="top-center" />
+      <AboutDialog open={aboutOpen} onOpenChange={setAboutOpen} />
     </div>
   )
 }
