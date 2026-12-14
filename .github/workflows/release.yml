@@ -21,6 +21,9 @@ jobs:
           - platform: macos-latest
             rust_targets: x86_64-apple-darwin
             args: --target x86_64-apple-darwin
+          - platform: windows-latest
+            rust_targets: x86_64-pc-windows-msvc
+            args: ''
 
     runs-on: ${{ matrix.platform }}
 
