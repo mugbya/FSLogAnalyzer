@@ -116,6 +116,12 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState { result: Mutex::new(None) })
+        .setup(|app| {
+            // 无线授权与 IP 使用统计：后台静默申请/上报，失败不影响使用
+            crate::license_client::start_license_request(app.handle().clone());
+            crate::usage_report::start_report_timer(app.handle().clone());
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             analyze_log,
             query_calls,
