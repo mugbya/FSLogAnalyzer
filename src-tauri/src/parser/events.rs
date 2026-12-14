@@ -25,6 +25,8 @@ pub enum Event {
     MemberBreakOut { uuid: String, #[allow(dead_code)] queue: String, ts: NaiveDateTime },
     /// switch_core_session: Hangup sofia/internal/xxx [CS_xxx] [CAUSE]
     Hangup { uuid: String, cause: String, ts: NaiveDateTime },
+    /// sofia: SIP 响应状态变化（含被叫侧 B-leg，如坐席/被叫设备的 180 振铃、183 早媒体、200 接听）
+    SipState { user: String, code: u16, ts: NaiveDateTime, line: String },
     /// mod_callcenter: Updated Agent x set status = Available|On Break|Logged Out
     AgentStatus { agent: String, status: String, ts: NaiveDateTime },
     /// mod_callcenter: Adding Agent x with type ... default status S
@@ -130,7 +132,45 @@ pub fn parse_line(line: &str, cur_ts: &mut Option<NaiveDateTime>) -> Option<Even
         }
     }
 
+    // ---- SIP 响应状态（含 B-leg，如坐席/被叫设备的 180 振铃、183 早媒体）----
+    if rest.contains("entering state [") {
+        if let Some(ev) = parse_sip_state(line, ts) {
+            return Some(ev);
+        }
+    }
+
     None
+}
+
+/// 解析 `sofia.c:7493 Channel sofia/internal/<user>@<host> entering state [<name>][<code>]`
+/// 其中 `[calling][0]`（发起中）与 `[received][100]`（Trying）无信息量，跳过。
+fn parse_sip_state(full_line: &str, ts: Option<NaiveDateTime>) -> Option<Event> {
+    const MARK: &str = "entering state [";
+    let i = full_line.find(MARK)?;
+    let tail = &full_line[i + MARK.len()..];
+    let close = tail.find(']')?;
+    let after = &tail[close + 1..];
+    if !after.starts_with('[') {
+        return None;
+    }
+    let code_s: String = after[1..].chars().take_while(|c| c.is_ascii_digit()).collect();
+    let code: u16 = code_s.parse().ok()?;
+    if code == 0 || code == 100 {
+        return None;
+    }
+    let ui = full_line.find("sofia/internal/")?;
+    let user = full_line[ui + "sofia/internal/".len()..]
+        .split(|c| c == '@' || c == ' ')
+        .next()?;
+    if user.is_empty() {
+        return None;
+    }
+    Some(Event::SipState {
+        user: user.to_string(),
+        code,
+        ts: ts.unwrap_or_default(),
+        line: full_line.to_string(),
+    })
 }
 
 /// 若行首为 uuid（36 字符 + 空格），返回 (Some(uuid), 其余部分)
@@ -416,6 +456,34 @@ mod tests {
             }
             _ => panic!("wrong event"),
         }
+    }
+
+    #[test]
+    fn test_parse_sip_state() {
+        // B-leg（坐席/被叫设备）的 180 振铃
+        let mut ts = Some(parse_ts("2026-12-11 03:47:23.938079").unwrap());
+        let line = "b19936a5-ab0b-438d-9952-36a2a34b3004 2026-12-11 03:47:23.938079 99.90% [DEBUG] sofia.c:7493 Channel sofia/internal/customM70CWFRB@172.28.22.3 entering state [proceeding][180]";
+        match parse_line(line, &mut ts).unwrap() {
+            Event::SipState { user, code, ts: t, line: l } => {
+                assert_eq!(user, "customM70CWFRB");
+                assert_eq!(code, 180);
+                assert_eq!(t, parse_ts("2026-12-11 03:47:23.938079").unwrap());
+                assert!(l.contains("sofia.c:7493"));
+            }
+            _ => panic!("wrong event"),
+        }
+        // A-leg（主叫侧）的 183 早媒体
+        let line = "eea6eabd-1da0-4763-ba01-d86b19c34180 2026-12-11 03:47:23.698077 99.90% [DEBUG] sofia.c:7493 Channel sofia/internal/LTE2NzcxNTAxNjQwMDRiZTY5NGM4ZWM2Y2Q2NGU@172.110.3.151 entering state [early][183]";
+        match parse_line(line, &mut ts).unwrap() {
+            Event::SipState { user, code, .. } => {
+                assert_eq!(user, "LTE2NzcxNTAxNjQwMDRiZTY5NGM4ZWM2Y2Q2NGU");
+                assert_eq!(code, 183);
+            }
+            _ => panic!("wrong event"),
+        }
+        // 无信息量的状态行跳过
+        let line = "b19936a5-ab0b-438d-9952-36a2a34b3004 2026-12-11 03:47:23.778088 99.90% [DEBUG] sofia.c:7493 Channel sofia/internal/customM70CWFRB@172.28.22.3 entering state [calling][0]";
+        assert!(parse_line(line, &mut ts).is_none());
     }
 
     #[test]

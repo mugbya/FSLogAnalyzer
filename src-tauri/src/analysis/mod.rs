@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use chrono::NaiveDateTime;
 
@@ -22,6 +22,15 @@ struct CallAcc {
     ts_end: Option<NaiveDateTime>,
 }
 
+/// SIP 响应状态事件（180 振铃 / 183 早媒体 / 200 接听等，含 B-leg）
+#[derive(Clone)]
+struct SipStateEv {
+    ts: NaiveDateTime,
+    user: String,
+    code: u16,
+    line: String,
+}
+
 /// 将事件流重建为分析结果；`call_logs` 为每通电话的原始日志行（来自解析器收集）
 pub fn analyze(
     events: Vec<Event>,
@@ -39,6 +48,8 @@ pub fn analyze(
     let mut status_events: HashMap<String, Vec<(NaiveDateTime, String)>> = HashMap::new();
     // 设备注册记录: user -> Vec<RegistrationEntry>
     let mut reg_events: HashMap<String, Vec<RegistrationEntry>> = HashMap::new();
+    // SIP 响应状态事件（按时间序，稍后按通话窗口关联）
+    let mut sip_states: Vec<SipStateEv> = Vec::new();
 
     fn get_acc<'a>(
         uuid: &str,
@@ -136,6 +147,9 @@ pub fn analyze(
                 if a.hangup_cause.is_none() { a.hangup_cause = Some(cause); }
                 a.ts_end = Some(ts);
             }
+            Event::SipState { user, code, ts, line } => {
+                sip_states.push(SipStateEv { ts, user, code, line });
+            }
             Event::AgentStatus { agent, status, ts } => {
                 status_events.entry(agent).or_default().push((ts, status));
             }
@@ -186,10 +200,24 @@ pub fn analyze(
             attempts.dedup_by(|a, b| a.agent == b.agent && a.outcome == b.outcome);
             let device = a.extra_b64.as_deref().and_then(crate::parser::decode_extra_param);
             let ts_start = a.ts_start;
+            // SIP 响应状态（180/183/200 等，含 B-leg）：按通话时间窗 + 主叫/被叫/坐席匹配
+            let win_end = a.ts_end.unwrap_or(a.ts_start + chrono::Duration::hours(2));
+            let call_agents: BTreeSet<&str> =
+                attempts.iter().map(|x| x.agent.as_str()).collect();
+            let sip: Vec<SipStateEv> = sip_states
+                .iter()
+                .filter(|s| s.ts >= ts_start && s.ts <= win_end)
+                .filter(|s| {
+                    Some(s.user.as_str()) == a.caller.as_deref()
+                        || Some(s.user.as_str()) == a.callee.as_deref()
+                        || call_agents.contains(s.user.as_str())
+                })
+                .cloned()
+                .collect();
             // 该通话的原始日志 → 流程节点
             let logs = call_logs.remove(&a.uuid).unwrap_or_default();
             let flow = build_flow(
-                &a, &attempts, &device, logs,
+                &a, &attempts, &device, logs, &sip,
             );
             Some(Call {
                 uuid: a.uuid,
@@ -460,6 +488,33 @@ pub fn analyze(
     }
 }
 
+/// SIP 状态码 → 中文说明
+fn sip_code_label(code: u16) -> String {
+    match code {
+        180 => "180 振铃".into(),
+        183 => "183 早媒体".into(),
+        200 => "200 接听".into(),
+        486 => "486 忙线".into(),
+        500..=599 => format!("{} 服务器不可用", code),
+        600..=699 => format!("{} 拒接", code),
+        _ => format!("SIP {}", code),
+    }
+}
+
+/// 按响应码汇总 SIP 状态（同码取首次时间）：
+/// `180 振铃 03:47:23 · 183 早媒体 03:47:24 · 200 接听 03:47:31`
+fn sip_summary(states: &[SipStateEv]) -> String {
+    let mut first: BTreeMap<u16, NaiveDateTime> = BTreeMap::new();
+    for s in states {
+        first.entry(s.code).or_insert(s.ts);
+    }
+    first
+        .iter()
+        .map(|(c, t)| format!("{} {}", sip_code_label(*c), t.format("%H:%M:%S")))
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
 /// 按内容把原始日志行分配到对应节点，返回 (匹配行, 剩余行)
 fn take_logs(logs: &mut Vec<String>, pred: impl Fn(&str) -> bool) -> Vec<String> {
     let mut taken = Vec::new();
@@ -474,19 +529,32 @@ fn take_logs(logs: &mut Vec<String>, pred: impl Fn(&str) -> bool) -> Vec<String>
     taken
 }
 
-/// 根据通话重建结果 + 原始日志构建流程节点
+/// 根据通话重建结果 + 原始日志构建流程节点；`sip` 为该通话关联的 SIP 响应状态（含 B-leg）
 fn build_flow(
     a: &CallAcc,
     attempts: &[AgentAttempt],
     device: &Option<DeviceInfo>,
     mut logs: Vec<String>,
+    sip: &[SipStateEv],
 ) -> Vec<FlowNode> {
     let mut nodes: Vec<FlowNode> = Vec::new();
+
+    // SIP 状态行已由结构化事件呈现到对应节点，避免重复落入"其他相关日志"
+    take_logs(&mut logs, |l| l.contains("entering state ["));
+
+    // 按 channel 用户筛出该用户的 SIP 状态
+    let sip_of = |user: Option<&str>| -> Vec<SipStateEv> {
+        sip.iter()
+            .filter(|s| user == Some(s.user.as_str()))
+            .cloned()
+            .collect()
+    };
 
     // 节点 1：主叫呼入 FS（dialplan Processing / ExtraParam / Dialplan 行）
     let mut in_logs = take_logs(&mut logs, |l| {
         l.contains("mod_dialplan_xml.c") || l.contains("X-ExtraParam")
     });
+    let caller_sip = sip_of(a.caller.as_deref());
     let in_desc = match device {
         Some(d) if !d.station_name.is_empty() => {
             format!(
@@ -502,7 +570,13 @@ fn build_flow(
             a.callee.as_deref().unwrap_or("-")
         ),
     };
+    let in_desc = if caller_sip.is_empty() {
+        in_desc
+    } else {
+        format!("{} · {}", in_desc, sip_summary(&caller_sip))
+    };
     in_logs.sort();
+    in_logs.extend(caller_sip.iter().map(|s| s.line.clone()));
     nodes.push(FlowNode {
         kind: "caller".into(),
         title: "主叫呼入 FS".into(),
@@ -529,10 +603,23 @@ fn build_flow(
         }
         CallMode::Direct => {
             let route_logs = take_logs(&mut logs, |l| l.contains("Action bridge(user/"));
+            // 被叫设备侧的振铃/接听状态（B-leg）
+            let callee_sip = sip_of(a.callee.as_deref());
+            let mut route_logs = route_logs;
+            route_logs.extend(callee_sip.iter().map(|s| s.line.clone()));
+            let desc = if callee_sip.is_empty() {
+                format!("转发至注册设备 {}", a.callee.as_deref().unwrap_or("-"))
+            } else {
+                format!(
+                    "转发至注册设备 {} · {}",
+                    a.callee.as_deref().unwrap_or("-"),
+                    sip_summary(&callee_sip)
+                )
+            };
             nodes.push(FlowNode {
                 kind: "dispatch".into(),
                 title: "FS 点对点转发".into(),
-                desc: format!("转发至注册设备 {}", a.callee.as_deref().unwrap_or("-")),
+                desc,
                 status: "info".into(),
                 ts: None,
                 logs: route_logs,
@@ -541,33 +628,46 @@ fn build_flow(
         CallMode::Unknown => {}
     }
 
-    // 节点 3+：坐席振铃/接听协商（每个尝试一个节点）
+    // 节点 3+：坐席振铃（每个尝试一个节点；共振方案下多个坐席节点并列，各自展示 180/183）
+    // 接听结果不混在振铃节点里，由后面的"坐席接听"节点单独呈现
     for at in attempts {
         let agent_line = format!("Agent {}@default", at.agent);
-        let at_logs = take_logs(&mut logs, |l| l.contains(&agent_line));
-        let (title, status) = match &at.outcome {
-            AttemptOutcome::Answered => ("坐席接听".to_string(), "ok".to_string()),
+        let mut at_logs = take_logs(&mut logs, |l| l.contains(&agent_line));
+        // 该坐席 B-leg 的 SIP 状态（180 振铃 / 183 早媒体 / 200 接听等）
+        let agent_sip = sip_of(Some(at.agent.as_str()));
+        at_logs.extend(agent_sip.iter().map(|s| s.line.clone()));
+        let mut desc = if agent_sip.is_empty() {
+            at.agent.clone()
+        } else {
+            format!("{} · {}", at.agent, sip_summary(&agent_sip))
+        };
+        // 未接原因（如被其他坐席抢先）作为振铃节点上的补充信息
+        let status = match &at.outcome {
+            AttemptOutcome::Answered => "info".to_string(),
             AttemptOutcome::Canceled(cause) => {
-                (format!("坐席未接 [{}]", cause_label(cause)), "fail".to_string())
+                desc = format!("{} · 未接 [{}]", desc, cause_label(cause));
+                "fail".to_string()
             }
         };
+        // 振铃起始时间取该坐席最早的 SIP 状态时间，没有则退回尝试时间
+        let ring_ts = agent_sip.first().map(|s| s.ts).unwrap_or(at.ts);
         nodes.push(FlowNode {
             kind: "ring".into(),
-            title,
-            desc: at.agent.clone(),
+            title: "坐席振铃".into(),
+            desc,
             status,
-            ts: Some(at.ts),
+            ts: Some(ring_ts),
             logs: at_logs,
         });
     }
 
-    // 桥接通话节点
+    // 坐席接听节点（谁接听、何时接听，与振铃过程分开）
     if a.answered_agent.is_some() {
         let bridge_logs = take_logs(&mut logs, |l| l.contains("is bridged to agent"));
         nodes.push(FlowNode {
             kind: "bridge".into(),
-            title: "桥接通话".into(),
-            desc: format!("与坐席 {} 通话", a.answered_agent.as_deref().unwrap_or("-")),
+            title: "坐席接听".into(),
+            desc: format!("坐席 {} 接听并与主叫桥接", a.answered_agent.as_deref().unwrap_or("-")),
             status: "ok".into(),
             ts: a.ts_answered,
             logs: bridge_logs,
@@ -800,10 +900,14 @@ mod tests {
         let c = &r.calls[0];
         let kinds: Vec<&str> = c.flow.iter().map(|n| n.kind.as_str()).collect();
         assert_eq!(kinds, vec!["caller", "dispatch", "ring", "ring", "bridge", "hangup"]);
-        // 接听节点成功、被抢坐席节点失败
-        assert_eq!(c.flow[2].status, "ok");
+        // 振铃节点独立于接听：接听坐席的振铃节点为 info，未接坐席为 fail 并标注原因
+        assert_eq!(c.flow[2].title, "坐席振铃");
+        assert_eq!(c.flow[2].status, "info");
+        assert_eq!(c.flow[3].title, "坐席振铃");
         assert_eq!(c.flow[3].status, "fail");
-        assert_eq!(c.flow[3].title, "坐席未接 [被其他坐席抢先]");
+        assert!(c.flow[3].desc.contains("未接 [被其他坐席抢先]"));
+        // 接听单独成节点
+        assert_eq!(c.flow[4].title, "坐席接听");
         // 日志行分配
         assert_eq!(c.flow[1].logs.len(), 2); // callcenter action + joining queue
         assert_eq!(c.flow[4].logs.len(), 1); // is bridged
@@ -824,6 +928,95 @@ mod tests {
         let kinds: Vec<&str> = c.flow.iter().map(|n| n.kind.as_str()).collect();
         assert_eq!(kinds, vec!["caller", "dispatch", "hangup"]);
         assert_eq!(c.flow[1].title, "FS 点对点转发");
+    }
+
+    #[test]
+    fn test_sip_states_in_flow() {
+        // 直呼：被叫设备 B-leg 的 180 振铃 / 183 早媒体 / 200 接听应出现在转发节点
+        let events = vec![
+            Event::DialplanProcessing { uuid: "u4".into(), caller: "CALLER1".into(), callee: "DEV1".into(), ts: ts("2026-12-11 14:49:16.398098") },
+            Event::DialplanBridgeUser { uuid: "u4".into(), user: "DEV1".into(), ts: ts("2026-12-11 14:49:16.398098") },
+            // 被叫设备侧状态（B-leg，uuid 与通话不同）
+            Event::SipState { user: "DEV1".into(), code: 180, ts: ts("2026-12-11 14:49:16.638098"), line: "b1 2026-12-11 14:49:16.6 [DEBUG] sofia.c:7493 Channel sofia/internal/DEV1@ip entering state [proceeding][180]".into() },
+            Event::SipState { user: "DEV1".into(), code: 183, ts: ts("2026-12-11 14:49:16.738098"), line: "b1 2026-12-11 14:49:16.7 [DEBUG] sofia.c:7493 Channel sofia/internal/DEV1@ip entering state [early][183]".into() },
+            Event::SipState { user: "DEV1".into(), code: 200, ts: ts("2026-12-11 14:49:19.038098"), line: "b1 2026-12-11 14:49:19.0 [DEBUG] sofia.c:7493 Channel sofia/internal/DEV1@ip entering state [completing][200]".into() },
+            // 主叫侧早媒体
+            Event::SipState { user: "CALLER1".into(), code: 183, ts: ts("2026-12-11 14:49:16.738098"), line: "u4 2026-12-11 14:49:16.7 [DEBUG] sofia.c:7493 Channel sofia/internal/CALLER1@ip entering state [early][183]".into() },
+            // 时间窗之外：不应关联
+            Event::SipState { user: "DEV1".into(), code: 180, ts: ts("2026-12-11 15:49:16.738098"), line: "x1 outside window".into() },
+            Event::Hangup { uuid: "u4".into(), cause: "NORMAL_CLEARING".into(), ts: ts("2026-12-11 14:49:30.000000") },
+        ];
+        let r = analyze(events, None, None, 0, HashMap::new());
+        let c = &r.calls[0];
+        let kinds: Vec<&str> = c.flow.iter().map(|n| n.kind.as_str()).collect();
+        assert_eq!(kinds, vec!["caller", "dispatch", "hangup"]);
+        // 被叫侧状态汇总在转发节点描述里
+        assert!(c.flow[1].desc.contains("180 振铃 14:49:16"));
+        assert!(c.flow[1].desc.contains("183 早媒体 14:49:16"));
+        assert!(c.flow[1].desc.contains("200 接听 14:49:19"));
+        assert_eq!(c.flow[1].logs.len(), 3); // 被叫 B-leg 状态行
+        // 主叫侧早媒体挂在主叫节点
+        assert!(c.flow[0].desc.contains("183 早媒体 14:49:16"));
+        assert_eq!(c.flow[0].logs.len(), 1);
+        // 窗口外的不进入任何节点
+        assert!(c.flow.iter().all(|n| !n.logs.iter().any(|l| l.contains("outside window"))));
+        assert!(!kinds.contains(&"other"));
+    }
+
+    #[test]
+    fn test_agent_ring_sip_state() {
+        // 队列模式：坐席 B-leg 的 180/183 出现在对应振铃节点
+        let events = vec![
+            Event::DialplanProcessing { uuid: "u5".into(), caller: "CALLER2".into(), callee: "AQ2".into(), ts: ts("2026-12-11 03:47:23.658078") },
+            Event::DialplanCallcenter { uuid: "u5".into(), queue: "AQ2".into(), ts: ts("2026-12-11 03:47:23.718077") },
+            Event::SipState { user: "agentA".into(), code: 180, ts: ts("2026-12-11 03:47:24.038079"), line: "b2 2026-12-11 03:47:24.0 [DEBUG] sofia.c:7493 Channel sofia/internal/agentA@ip entering state [proceeding][180]".into() },
+            Event::AgentAnswered { uuid: "u5".into(), agent: "agentA".into(), queue: "AQ2".into(), ts: ts("2026-12-11 03:47:31.198076") },
+            Event::Hangup { uuid: "u5".into(), cause: "NORMAL_CLEARING".into(), ts: ts("2026-12-11 03:48:00.000000") },
+        ];
+        let r = analyze(events, None, None, 0, HashMap::new());
+        let c = &r.calls[0];
+        let ring_idx = c.flow.iter().position(|n| n.kind == "ring").unwrap();
+        let ring = &c.flow[ring_idx];
+        assert!(ring.desc.contains("180 振铃 03:47:24"));
+        assert!(ring.logs.iter().any(|l| l.contains("agentA")));
+        // 振铃节点时间取最早 SIP 状态（振铃开始），接听时间在接听节点上
+        assert_eq!(ring.ts, Some(ts("2026-12-11 03:47:24.038079")));
+        let answer_idx = c.flow.iter().position(|n| n.kind == "bridge").unwrap();
+        assert_eq!(c.flow[answer_idx].ts, Some(ts("2026-12-11 03:47:31.198076")));
+    }
+
+    #[test]
+    fn test_parallel_ring_separate_nodes() {
+        // 共振方案：两个坐席同时振铃（各自收到 180），最终只有一个接听；
+        // 振铃过程与接听结果应分别为独立节点
+        let events = vec![
+            Event::DialplanProcessing { uuid: "u6".into(), caller: "CALLER3".into(), callee: "AQ2".into(), ts: ts("2026-12-11 12:00:15.000000") },
+            Event::DialplanCallcenter { uuid: "u6".into(), queue: "AQ2".into(), ts: ts("2026-12-11 12:00:15.100000") },
+            // 两个坐席同时振铃
+            Event::SipState { user: "agentA".into(), code: 180, ts: ts("2026-12-11 12:00:15.400000"), line: "bA [DEBUG] sofia.c:7493 Channel sofia/internal/agentA@ip entering state [proceeding][180]".into() },
+            Event::SipState { user: "agentB".into(), code: 180, ts: ts("2026-12-11 12:00:15.500000"), line: "bB [DEBUG] sofia.c:7493 Channel sofia/internal/agentB@ip entering state [proceeding][180]".into() },
+            Event::SipState { user: "agentB".into(), code: 183, ts: ts("2026-12-11 12:00:15.600000"), line: "bB [DEBUG] sofia.c:7493 Channel sofia/internal/agentB@ip entering state [early][183]".into() },
+            // agentB 被抢先，agentA 接听
+            Event::OriginationCanceled { uuid: "u6".into(), agent: "agentB".into(), cause: "LOSE_RACE".into(), ts: ts("2026-12-11 12:00:20.000000") },
+            Event::AgentAnswered { uuid: "u6".into(), agent: "agentA".into(), queue: "AQ2".into(), ts: ts("2026-12-11 12:00:20.100000") },
+            Event::Hangup { uuid: "u6".into(), cause: "NORMAL_CLEARING".into(), ts: ts("2026-12-11 12:00:40.000000") },
+        ];
+        let r = analyze(events, None, None, 0, HashMap::new());
+        let c = &r.calls[0];
+        let rings: Vec<&FlowNode> = c.flow.iter().filter(|n| n.kind == "ring").collect();
+        assert_eq!(rings.len(), 2);
+        // 每个坐席各自的 180 都在各自的振铃节点上
+        let ra = rings.iter().find(|n| n.desc.contains("agentA")).unwrap();
+        let rb = rings.iter().find(|n| n.desc.contains("agentB")).unwrap();
+        assert!(ra.desc.contains("180 振铃 12:00:15"));
+        assert!(!ra.desc.contains("183"));
+        assert!(rb.desc.contains("180 振铃 12:00:15"));
+        assert!(rb.desc.contains("183 早媒体 12:00:15"));
+        assert!(rb.desc.contains("未接 [被其他坐席抢先]"));
+        // 接听单独成节点，指明最终接听者
+        let answer = c.flow.iter().find(|n| n.kind == "bridge").unwrap();
+        assert_eq!(answer.title, "坐席接听");
+        assert!(answer.desc.contains("agentA"));
     }
 
     #[test]
