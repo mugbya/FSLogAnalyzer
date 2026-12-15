@@ -12,7 +12,9 @@ import {
 import { toast } from 'sonner'
 
 import { AboutDialog } from '@/components/AboutDialog'
+import { UpdateDialog } from '@/components/UpdateDialog'
 import { analyzeLog, onParseProgress, pickLogFile } from '@/lib/api'
+import { useUpdater } from '@/lib/updater'
 import { VERSION } from '@/lib/version'
 import type { AnalysisResult } from '@/lib/types'
 
@@ -45,6 +47,25 @@ export default function App() {
   const [state, setState] = useState<LoadState>({ kind: 'idle' })
   const [page, setPage] = useState<PageKey>('overview')
   const [aboutOpen, setAboutOpen] = useState(false)
+  const [updateOpen, setUpdateOpen] = useState(false)
+  const updater = useUpdater()
+  const { check: checkUpdate } = updater
+
+  // 启动后静默检查更新；开发模式跳过，避免开发时被线上更新清单打扰
+  useEffect(() => {
+    if (import.meta.env.DEV) return
+    const timer = setTimeout(() => {
+      void checkUpdate().then((found) => {
+        if (!found) return
+        toast(`发现新版本 v${found.version}`, {
+          description: `当前 v${VERSION}，可下载安装并重启应用`,
+          duration: 10000,
+          action: { label: '立即更新', onClick: () => setUpdateOpen(true) },
+        })
+      })
+    }, 2000)
+    return () => clearTimeout(timer)
+  }, [checkUpdate])
 
   // 订阅解析进度（已处理行数）
   useEffect(() => {
@@ -157,7 +178,13 @@ export default function App() {
       </main>
 
       <Toaster position="top-center" />
-      <AboutDialog open={aboutOpen} onOpenChange={setAboutOpen} />
+      <AboutDialog
+        open={aboutOpen}
+        onOpenChange={setAboutOpen}
+        updater={updater}
+        onCheckUpdate={() => setUpdateOpen(true)}
+      />
+      <UpdateDialog open={updateOpen} onOpenChange={setUpdateOpen} updater={updater} />
     </div>
   )
 }

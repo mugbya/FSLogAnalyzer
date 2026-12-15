@@ -13,6 +13,9 @@ jobs:
   publish:
     strategy:
       fail-fast: false
+      # 串行发布：latest.json 由各平台构建依次读取并合并 platform 条目，
+      # 并行时可能互相覆盖导致某个平台缺失
+      max-parallel: 1
       matrix:
         include:
           - platform: macos-latest
@@ -50,10 +53,14 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # 更新包签名私钥（minisign），缺失会构建失败
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: ${{ github.ref_name }}
           releaseName: 'FSLogAnalyzer v__VERSION__'
-          releaseBody: 'See the assets to download and install this version.'
+          # 会作为 latest.json 的 notes 展示在应用内「检查更新」界面
+          releaseBody: '包含体验改进与问题修复，更新后请重启应用。'
           releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}

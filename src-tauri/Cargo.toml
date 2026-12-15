@@ -29,6 +29,8 @@ sha2 = "0.10"
 sysinfo = "0.32"
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
+tauri-plugin-process = "2"
+tauri-plugin-updater = "2"
 uuid = { version = "1", features = ["v4"] }
 
 [profile.release]

@@ -1,8 +1,10 @@
-import { RadioTower } from 'lucide-react'
+import { RadioTower, RefreshCw } from 'lucide-react'
 
+import type { Updater } from '@/lib/updater'
 import { VERSION } from '@/lib/version'
 
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
 import {
   Dialog,
@@ -12,14 +14,19 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 
-/** 关于弹窗：展示应用名称、版本与简介 */
+/** 关于弹窗：展示应用名称、版本与简介，并提供手动检查更新入口 */
 export function AboutDialog({
   open,
   onOpenChange,
+  updater,
+  onCheckUpdate,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
+  updater: Updater
+  onCheckUpdate: () => void
 }) {
+  const { status, version } = updater
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-sm gap-0 p-0">
@@ -34,6 +41,18 @@ export function AboutDialog({
           <Badge variant="secondary" className="mt-3 font-mono">
             v{VERSION}
           </Badge>
+          {status === 'available' && (
+            <div className="mt-2 text-xs text-primary">发现新版本 v{version}</div>
+          )}
+          {status === 'checking' && (
+            <div className="mt-2 text-xs text-muted-foreground">正在检查更新…</div>
+          )}
+          {status === 'up-to-date' && (
+            <div className="mt-2 text-xs text-muted-foreground">已是最新版本</div>
+          )}
+          {status === 'error' && (
+            <div className="mt-2 text-xs text-destructive">检查更新失败</div>
+          )}
         </DialogHeader>
 
         <div className="px-6 pb-6">
@@ -43,6 +62,10 @@ export function AboutDialog({
             <InfoRow label="标识符" value="com.fsloganalyzer.app" />
             <InfoRow label="技术栈" value="Tauri 2 · React · TypeScript" />
           </div>
+          <Button variant="outline" size="sm" className="mt-4 w-full" onClick={onCheckUpdate}>
+            <RefreshCw className="size-4" />
+            {status === 'available' ? `更新到 v${version}` : '检查更新'}
+          </Button>
         </div>
       </DialogContent>
     </Dialog>

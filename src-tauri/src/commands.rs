@@ -115,6 +115,8 @@ pub fn export_calls_csv(
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .manage(AppState { result: Mutex::new(None) })
         .setup(|app| {
             // 无线授权与 IP 使用统计：后台静默申请/上报，失败不影响使用
